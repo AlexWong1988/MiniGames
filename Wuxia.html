@@ -1,0 +1,736 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Stickman Wuxia Fighter</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: rgba(15, 23, 42, 0.82);
+    --text: #e5e7eb;
+    --muted: #94a3b8;
+    --accent: #facc15;
+    --danger: #ef4444;
+    --good: #22c55e;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: Arial, Helvetica, sans-serif;
+  }
+
+  canvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    background: linear-gradient(#1e293b, #0f172a);
+  }
+
+  #hud {
+    position: fixed;
+    top: 12px;
+    left: 12px;
+    right: 12px;
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    pointer-events: none;
+    font-size: 14px;
+  }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    border-radius: 12px;
+    padding: 10px 12px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.25);
+    backdrop-filter: blur(8px);
+  }
+
+  .bar {
+    width: 260px;
+    height: 16px;
+    border: 1px solid rgba(255,255,255,.25);
+    border-radius: 999px;
+    overflow: hidden;
+    margin-top: 6px;
+    background: rgba(255,255,255,.08);
+  }
+
+  .fill {
+    height: 100%;
+    width: 100%;
+    background: linear-gradient(90deg, #22c55e, #84cc16);
+  }
+
+  #help {
+    position: fixed;
+    left: 12px;
+    bottom: 12px;
+    max-width: 520px;
+    line-height: 1.45;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  #centerMsg {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+    text-align: center;
+  }
+
+  #centerMsg > div {
+    background: rgba(15,23,42,.88);
+    border: 1px solid rgba(250,204,21,.4);
+    border-radius: 18px;
+    padding: 24px 28px;
+    max-width: 620px;
+    box-shadow: 0 20px 60px rgba(0,0,0,.5);
+  }
+
+  h1 {
+    margin: 0 0 8px;
+    font-size: 34px;
+    letter-spacing: .5px;
+  }
+
+  .small {
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  kbd {
+    display: inline-block;
+    min-width: 22px;
+    padding: 2px 6px;
+    margin: 0 2px;
+    border: 1px solid rgba(255,255,255,.25);
+    border-bottom-width: 2px;
+    border-radius: 6px;
+    color: #fff;
+    background: rgba(255,255,255,.08);
+    font-size: 12px;
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud">
+  <div class="panel">
+    <strong>Stickman Wuxia Fighter</strong>
+    <div class="bar"><div id="hpFill" class="fill"></div></div>
+    <div id="weaponText" class="small">Weapon: Staff</div>
+  </div>
+  <div class="panel" style="text-align:right">
+    <div>Score: <strong id="scoreText">0</strong></div>
+    <div>Enemies: <strong id="enemyText">0</strong></div>
+    <div>Stage: <strong id="stageText">1</strong></div>
+  </div>
+</div>
+
+<div id="help" class="panel">
+  Move: <kbd>A</kbd>/<kbd>D</kbd> or <kbd>←</kbd>/<kbd>→</kbd> · Jump: <kbd>W</kbd>/<kbd>↑</kbd>/<kbd>Space</kbd> · Attack: <kbd>J</kbd> · Heavy: <kbd>K</kbd> · Dash: <kbd>L</kbd> · Switch Weapon: <kbd>1</kbd>-<kbd>5</kbd> · Restart: <kbd>R</kbd>
+</div>
+
+<div id="centerMsg">
+  <div>
+    <h1>Stickman Wuxia Fighter</h1>
+    <div class="small">
+      Choose weapons: <b>Staff</b>, <b>Dao</b>, <b>Jian</b>, <b>Qiang</b>, <b>Guandao</b>.<br/>
+      Press <kbd>J</kbd> to start fighting.
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+
+  const hpFill = document.getElementById("hpFill");
+  const scoreText = document.getElementById("scoreText");
+  const enemyText = document.getElementById("enemyText");
+  const weaponText = document.getElementById("weaponText");
+  const stageText = document.getElementById("stageText");
+  const centerMsg = document.getElementById("centerMsg");
+
+  const keys = new Set();
+  let W = innerWidth, H = innerHeight;
+  let groundY = 0;
+  let cameraX = 0;
+  let started = false;
+  let gameOver = false;
+  let stage = 1;
+  let score = 0;
+  let spawnTimer = 0;
+  let particles = [];
+
+  const weapons = [
+    { name: "Gun / Staff", key: "1", reach: 78, damage: 16, arc: 0.38, cooldown: 25, color: "#d97706", heavyDamage: 28, heavyReach: 95 },
+    { name: "Dao / Broadsword", key: "2", reach: 62, damage: 23, arc: 0.58, cooldown: 28, color: "#f1f5f9", heavyDamage: 38, heavyReach: 72 },
+    { name: "Jian / Straight Sword", key: "3", reach: 70, damage: 20, arc: 0.45, cooldown: 22, color: "#bfdbfe", heavyDamage: 34, heavyReach: 80 },
+    { name: "Qiang / Spear", key: "4", reach: 112, damage: 18, arc: 0.25, cooldown: 32, color: "#fef3c7", heavyDamage: 36, heavyReach: 140 },
+    { name: "Guandao", key: "5", reach: 95, damage: 30, arc: 0.62, cooldown: 45, color: "#fde68a", heavyDamage: 52, heavyReach: 115 }
+  ];
+
+  function resize() {
+    W = canvas.width = innerWidth * devicePixelRatio;
+    H = canvas.height = innerHeight * devicePixelRatio;
+    canvas.style.width = innerWidth + "px";
+    canvas.style.height = innerHeight + "px";
+    ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+    W = innerWidth;
+    H = innerHeight;
+    groundY = Math.max(410, H - 120);
+  }
+  addEventListener("resize", resize);
+  resize();
+
+  const player = {
+    x: 120,
+    y: groundY,
+    vx: 0,
+    vy: 0,
+    dir: 1,
+    hp: 100,
+    maxHp: 100,
+    weapon: 0,
+    attackTimer: 0,
+    attackType: "normal",
+    cooldown: 0,
+    invuln: 0,
+    dash: 0,
+    onGround: true,
+    walkT: 0
+  };
+
+  const enemies = [];
+
+  function reset() {
+    player.x = 120;
+    player.y = groundY;
+    player.vx = 0;
+    player.vy = 0;
+    player.dir = 1;
+    player.hp = 100;
+    player.weapon = 0;
+    player.attackTimer = 0;
+    player.cooldown = 0;
+    player.invuln = 0;
+    player.dash = 0;
+    player.onGround = true;
+    enemies.length = 0;
+    particles.length = 0;
+    score = 0;
+    stage = 1;
+    spawnTimer = 0;
+    cameraX = 0;
+    gameOver = false;
+    started = false;
+    centerMsg.style.display = "grid";
+  }
+
+  function spawnEnemy(type = "normal") {
+    const side = Math.random() < 0.5 ? -1 : 1;
+    const x = player.x + side * (W + Math.random() * 300);
+    const hp = type === "big" ? 95 + stage * 8 : 48 + stage * 5;
+    enemies.push({
+      x, y: groundY,
+      vx: 0, vy: 0,
+      dir: -side,
+      hp, maxHp: hp,
+      type,
+      radius: type === "big" ? 24 : 18,
+      speed: type === "big" ? 1.05 + stage * .04 : 1.45 + stage * .05,
+      attackTimer: 0,
+      cooldown: 0,
+      hurt: 0,
+      walkT: 0
+    });
+  }
+
+  function makeParticles(x, y, n, text = "") {
+    for (let i = 0; i < n; i++) {
+      particles.push({
+        x, y,
+        vx: (Math.random() - .5) * 5,
+        vy: -Math.random() * 4 - 1,
+        life: 30 + Math.random() * 20,
+        r: 2 + Math.random() * 3,
+        text: i === 0 ? text : ""
+      });
+    }
+  }
+
+  function isDown(...codes) {
+    return codes.some(c => keys.has(c));
+  }
+
+  addEventListener("keydown", e => {
+    keys.add(e.code);
+    if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
+    if (e.code === "KeyR") reset();
+    weapons.forEach((w, i) => {
+      if (e.key === w.key) player.weapon = i;
+    });
+  });
+  addEventListener("keyup", e => keys.delete(e.code));
+
+  function attack(heavy = false) {
+    if (player.cooldown > 0 || gameOver) return;
+    started = true;
+    centerMsg.style.display = "none";
+    const w = weapons[player.weapon];
+    player.attackTimer = heavy ? 18 : 12;
+    player.attackType = heavy ? "heavy" : "normal";
+    player.cooldown = heavy ? Math.floor(w.cooldown * 1.45) : w.cooldown;
+
+    const reach = heavy ? w.heavyReach : w.reach;
+    const damage = heavy ? w.heavyDamage : w.damage;
+    const hitX = player.x + player.dir * reach;
+    const hitY = player.y - 55;
+
+    for (const e of enemies) {
+      const dx = e.x - player.x;
+      const dy = e.y - player.y;
+      if (Math.sign(dx || player.dir) === player.dir && Math.abs(dx) < reach + e.radius + 20 && Math.abs(dy) < 90) {
+        e.hp -= damage;
+        e.vx += player.dir * (heavy ? 8 : 4);
+        e.hurt = 12;
+        makeParticles(e.x, e.y - 55, heavy ? 16 : 9, heavy ? "CRIT" : "");
+        if (e.hp <= 0) {
+          score += e.type === "big" ? 220 : 100;
+          makeParticles(e.x, e.y - 55, 22, "+Score");
+        }
+      }
+    }
+
+    makeParticles(hitX, hitY, heavy ? 5 : 3, "");
+  }
+
+  function updatePlayer() {
+    let move = 0;
+    if (isDown("KeyA", "ArrowLeft")) move -= 1;
+    if (isDown("KeyD", "ArrowRight")) move += 1;
+
+    if (move !== 0) {
+      player.dir = move;
+      player.walkT += 0.18;
+    }
+
+    if (isDown("KeyL") && player.dash <= 0 && player.cooldown < 10) {
+      player.dash = 12;
+      player.vx = player.dir * 13;
+      makeParticles(player.x - player.dir * 18, player.y - 35, 8, "Dash");
+    }
+
+    if (player.dash > 0) {
+      player.dash--;
+      player.invuln = Math.max(player.invuln, 4);
+    } else {
+      player.vx += move * 0.9;
+      player.vx *= 0.82;
+    }
+
+    if ((isDown("KeyW", "ArrowUp", "Space")) && player.onGround) {
+      player.vy = -15.5;
+      player.onGround = false;
+    }
+
+    if (isDown("KeyJ")) attack(false);
+    if (isDown("KeyK")) attack(true);
+
+    player.vy += 0.75;
+    player.x += player.vx;
+    player.y += player.vy;
+
+    if (player.y >= groundY) {
+      player.y = groundY;
+      player.vy = 0;
+      player.onGround = true;
+    }
+
+    player.x = Math.max(30, player.x);
+    if (player.cooldown > 0) player.cooldown--;
+    if (player.attackTimer > 0) player.attackTimer--;
+    if (player.invuln > 0) player.invuln--;
+  }
+
+  function updateEnemies() {
+    for (const e of enemies) {
+      const dx = player.x - e.x;
+      e.dir = dx >= 0 ? 1 : -1;
+      e.walkT += 0.13;
+
+      const dist = Math.abs(dx);
+      if (dist > 52) {
+        e.vx += e.dir * e.speed * 0.08;
+      } else {
+        e.vx *= .75;
+        if (e.cooldown <= 0 && player.invuln <= 0 && !gameOver) {
+          e.attackTimer = 14;
+          e.cooldown = e.type === "big" ? 70 : 55;
+          player.hp -= e.type === "big" ? 14 : 9;
+          player.vx += e.dir * 6;
+          player.invuln = 25;
+          makeParticles(player.x, player.y - 55, 10, "Hit");
+          if (player.hp <= 0) {
+            player.hp = 0;
+            gameOver = true;
+            centerMsg.style.display = "grid";
+            centerMsg.innerHTML = `<div><h1>Game Over</h1><div class="small">Score: <b>${score}</b><br/>Press <kbd>R</kbd> to restart.</div></div>`;
+          }
+        }
+      }
+
+      e.vx *= .86;
+      e.x += e.vx;
+      if (e.cooldown > 0) e.cooldown--;
+      if (e.attackTimer > 0) e.attackTimer--;
+      if (e.hurt > 0) e.hurt--;
+    }
+
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      if (enemies[i].hp <= 0) enemies.splice(i, 1);
+    }
+  }
+
+  function updateSpawning() {
+    if (!started || gameOver) return;
+
+    spawnTimer--;
+    const maxEnemies = Math.min(4 + stage, 10);
+    if (spawnTimer <= 0 && enemies.length < maxEnemies) {
+      const bigChance = Math.min(.08 + stage * .025, .28);
+      spawnEnemy(Math.random() < bigChance ? "big" : "normal");
+      spawnTimer = Math.max(30, 115 - stage * 5);
+    }
+
+    if (score >= stage * 900) {
+      stage++;
+      player.hp = Math.min(player.maxHp, player.hp + 24);
+      makeParticles(player.x, player.y - 90, 18, "Stage Up");
+    }
+  }
+
+  function updateParticles() {
+    for (const p of particles) {
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vy += .15;
+      p.life--;
+    }
+    particles = particles.filter(p => p.life > 0);
+  }
+
+  function drawBackground() {
+    const sky = ctx.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, "#1e293b");
+    sky.addColorStop(.55, "#111827");
+    sky.addColorStop(1, "#020617");
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+
+    const layers = [
+      { y: groundY - 250, h: 170, speed: .12, color: "rgba(51,65,85,.55)" },
+      { y: groundY - 185, h: 140, speed: .25, color: "rgba(71,85,105,.55)" },
+      { y: groundY - 110, h: 95, speed: .42, color: "rgba(100,116,139,.45)" }
+    ];
+
+    for (const layer of layers) {
+      ctx.fillStyle = layer.color;
+      const off = -(cameraX * layer.speed % 260);
+      for (let x = off - 260; x < W + 260; x += 260) {
+        ctx.beginPath();
+        ctx.moveTo(x, groundY);
+        ctx.lineTo(x + 65, layer.y + 40);
+        ctx.lineTo(x + 140, layer.y);
+        ctx.lineTo(x + 230, layer.y + 65);
+        ctx.lineTo(x + 310, groundY);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    ctx.fillStyle = "#1f2937";
+    ctx.fillRect(0, groundY, W, H-groundY);
+
+    ctx.strokeStyle = "rgba(250,204,21,.25)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, groundY);
+    ctx.lineTo(W, groundY);
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(255,255,255,.06)";
+    for (let i = -1; i < 12; i++) {
+      const x = ((i * 160) - (cameraX % 160));
+      ctx.beginPath();
+      ctx.moveTo(x, groundY);
+      ctx.lineTo(x + 120, H);
+      ctx.stroke();
+    }
+  }
+
+  function drawStickman(x, y, dir, opts) {
+    const {
+      weaponIndex = 0,
+      isPlayer = false,
+      attacking = false,
+      attackType = "normal",
+      hurt = 0,
+      walkT = 0,
+      big = false
+    } = opts;
+
+    const s = big ? 1.2 : 1;
+    const headR = 10 * s;
+    const body = 38 * s;
+    const leg = 34 * s;
+    const arm = 28 * s;
+    const hipY = y - leg;
+    const neckY = y - leg - body;
+    const headY = neckY - headR;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(dir, 1);
+
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = isPlayer ? 5 : 4;
+    ctx.strokeStyle = hurt ? "#f87171" : (isPlayer ? "#e5e7eb" : "#cbd5e1");
+    ctx.fillStyle = ctx.strokeStyle;
+
+    const step = Math.sin(walkT) * 8;
+    const armStep = Math.sin(walkT + Math.PI) * 7;
+
+    ctx.beginPath();
+    ctx.arc(0, -leg-body-headR, headR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(0, neckY - y);
+    ctx.lineTo(0, hipY - y);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(0, hipY - y);
+    ctx.lineTo(-12 - step, 0);
+    ctx.moveTo(0, hipY - y);
+    ctx.lineTo(13 + step, 0);
+    ctx.stroke();
+
+    const shoulderY = neckY - y + 9;
+    const handY = shoulderY + (attacking ? -8 : 10 + armStep * .25);
+    const handX = attacking ? 34 : 18 + armStep;
+
+    ctx.beginPath();
+    ctx.moveTo(0, shoulderY);
+    ctx.lineTo(handX, handY);
+    ctx.moveTo(0, shoulderY + 3);
+    ctx.lineTo(-18, shoulderY + 22);
+    ctx.stroke();
+
+    if (isPlayer) {
+      drawWeapon(handX, handY, weaponIndex, attacking, attackType);
+    } else {
+      ctx.strokeStyle = "#94a3b8";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      if (attacking) {
+        ctx.moveTo(18, shoulderY);
+        ctx.lineTo(48, shoulderY + 6);
+      } else {
+        ctx.moveTo(16, shoulderY + 10);
+        ctx.lineTo(36, shoulderY + 24);
+      }
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  function drawWeapon(handX, handY, idx, attacking, attackType) {
+    const w = weapons[idx];
+    const heavy = attackType === "heavy";
+    ctx.strokeStyle = w.color;
+    ctx.fillStyle = w.color;
+    ctx.lineWidth = heavy ? 6 : 4;
+
+    const swing = attacking ? 1 : 0;
+    const angle = attacking ? (heavy ? -0.95 : -0.55) : 0.5;
+    ctx.save();
+    ctx.translate(handX, handY);
+    ctx.rotate(angle);
+
+    if (idx === 0) { // Staff
+      ctx.beginPath();
+      ctx.moveTo(-22, 0);
+      ctx.lineTo(heavy ? 96 : 78, 0);
+      ctx.stroke();
+    } else if (idx === 1) { // Dao
+      ctx.beginPath();
+      ctx.moveTo(-8, 0);
+      ctx.lineTo(52, 0);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(57, -1, 13, 5, 0.25, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (idx === 2) { // Jian
+      ctx.beginPath();
+      ctx.moveTo(-8, 0);
+      ctx.lineTo(64, 0);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(74, 0);
+      ctx.lineTo(61, -6);
+      ctx.lineTo(61, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "#facc15";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, -8);
+      ctx.lineTo(0, 8);
+      ctx.stroke();
+    } else if (idx === 3) { // Qiang
+      ctx.beginPath();
+      ctx.moveTo(-20, 0);
+      ctx.lineTo(heavy ? 138 : 110, 0);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(heavy ? 150 : 122, 0);
+      ctx.lineTo(heavy ? 132 : 106, -8);
+      ctx.lineTo(heavy ? 132 : 106, 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "#ef4444";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(heavy ? 113 : 95, 0);
+      ctx.lineTo(heavy ? 101 : 84, 12);
+      ctx.moveTo(heavy ? 113 : 95, 0);
+      ctx.lineTo(heavy ? 101 : 84, -12);
+      ctx.stroke();
+    } else { // Guandao
+      ctx.beginPath();
+      ctx.moveTo(-20, 0);
+      ctx.lineTo(heavy ? 108 : 92, 0);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(heavy ? 110 : 94, -16);
+      ctx.quadraticCurveTo(heavy ? 136 : 118, -7, heavy ? 118 : 102, 17);
+      ctx.quadraticCurveTo(heavy ? 105 : 90, 7, heavy ? 110 : 94, -16);
+      ctx.fill();
+    }
+
+    if (attacking) {
+      ctx.strokeStyle = "rgba(250,204,21,.35)";
+      ctx.lineWidth = heavy ? 13 : 9;
+      ctx.beginPath();
+      ctx.arc(32, 0, heavy ? 78 : 56, -0.2, 0.75);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  function drawHealthBar(x, y, hp, maxHp, width = 45) {
+    ctx.fillStyle = "rgba(0,0,0,.45)";
+    ctx.fillRect(x - width/2, y, width, 6);
+    ctx.fillStyle = hp / maxHp > .45 ? "#22c55e" : "#ef4444";
+    ctx.fillRect(x - width/2, y, width * Math.max(0, hp / maxHp), 6);
+    ctx.strokeStyle = "rgba(255,255,255,.25)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x - width/2, y, width, 6);
+  }
+
+  function draw() {
+    cameraX += (player.x - cameraX - W * 0.35) * 0.08;
+    ctx.clearRect(0, 0, W, H);
+    drawBackground();
+
+    ctx.save();
+    ctx.translate(-cameraX + W * 0.35, 0);
+
+    for (const e of enemies) {
+      drawStickman(e.x, e.y, e.dir, {
+        isPlayer: false,
+        attacking: e.attackTimer > 0,
+        hurt: e.hurt,
+        walkT: e.walkT,
+        big: e.type === "big"
+      });
+      drawHealthBar(e.x, e.y - (e.type === "big" ? 108 : 96), e.hp, e.maxHp, e.type === "big" ? 58 : 45);
+    }
+
+    drawStickman(player.x, player.y, player.dir, {
+      isPlayer: true,
+      weaponIndex: player.weapon,
+      attacking: player.attackTimer > 0,
+      attackType: player.attackType,
+      hurt: player.invuln > 0 && Math.floor(player.invuln / 3) % 2,
+      walkT: player.walkT
+    });
+
+    for (const p of particles) {
+      ctx.globalAlpha = Math.max(0, p.life / 45);
+      if (p.text) {
+        ctx.fillStyle = "#facc15";
+        ctx.font = "bold 16px Arial";
+        ctx.fillText(p.text, p.x, p.y);
+      } else {
+        ctx.fillStyle = "#facc15";
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.restore();
+
+    if (player.cooldown > 0) {
+      ctx.fillStyle = "rgba(250,204,21,.8)";
+      ctx.fillRect(W/2 - 80, H - 42, 160 * (1 - player.cooldown / Math.max(1, weapons[player.weapon].cooldown * 1.45)), 8);
+      ctx.strokeStyle = "rgba(255,255,255,.25)";
+      ctx.strokeRect(W/2 - 80, H - 42, 160, 8);
+    }
+  }
+
+  function updateHud() {
+    hpFill.style.width = player.hp + "%";
+    hpFill.style.background = player.hp > 45 ? "linear-gradient(90deg, #22c55e, #84cc16)" : "linear-gradient(90deg, #ef4444, #f97316)";
+    scoreText.textContent = score;
+    enemyText.textContent = enemies.length;
+    weaponText.textContent = "Weapon: " + weapons[player.weapon].name;
+    stageText.textContent = stage;
+  }
+
+  function loop() {
+    updatePlayer();
+    updateEnemies();
+    updateSpawning();
+    updateParticles();
+    updateHud();
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  spawnEnemy();
+  loop();
+})();
+</script>
+</body>
+</html>
